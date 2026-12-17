@@ -706,13 +706,13 @@ test("low-consumption KV budget: single list and minimal reads/writes", async ()
   assert.equal(stats.get, 13, "listMachines must skip missing manual/sub/tokenhash keys");
   assert.ok(!stats.getKeys.some((k) => k.startsWith("tokenhash:") || k.startsWith("sub:")));
 
-  // 2) GET /sub/all/:token: 1 list + 1 meta:machine_order + 2 manuals + 8 reports = 11 gets (skips report for manual machines!)
+  // 2) GET /sub/all/:token: 1 list + 1 meta:machine_order + 2 manuals + 8 reports + 1 settings:preferred = 12 gets (skips report for manual machines!)
   resetStats();
   const allRes = await call(env, "GET", `/sub/all/${READ}`);
   assert.equal(allRes.status, 200);
   assert.equal(unb64(await allRes.text()).split("\n").filter(Boolean).length, 10);
   assert.equal(stats.list, 1, "getAll must use a single KV list");
-  assert.equal(stats.get, 11, "getAll must skip report:<m> when manual:<m> is non-empty");
+  assert.equal(stats.get, 12, "getAll must skip report:<m> when manual:<m> is non-empty");
   assert.ok(!stats.getKeys.includes("report:m-00") && !stats.getKeys.includes("report:m-01"));
 
   // 3) PUT /api/v1/machines/order with unchanged order skips KV put

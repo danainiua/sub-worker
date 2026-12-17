@@ -24,7 +24,7 @@ import { handleV2 } from "./v2.js";
  * WebUI：GET /ui
  */
 
-const VERSION = "2.3.2";
+const VERSION = "2.3.3";
 const MAX_BODY = 512 * 1024;
 const MAX_NODES = 500;
 const MAX_LINK = 8192;
@@ -354,6 +354,10 @@ html[data-theme="dark"] .proto[data-p="OTTER"]{color:#c4b5fd}
       <span class="pill"><b id="stat-nodes">0</b> 节点</span>
     </div>
     <div class="tb-actions">
+      <button class="btn" id="btn-preferred" type="button" title="优选域名 / 优选IP">
+        <svg class="i" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z"/></svg>
+        <span class="lbl-hide">优选</span>
+      </button>
       <button class="btn" id="btn-subs" type="button" title="订阅链接">
         <svg class="i" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7 0l2-2a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-2 2a5 5 0 0 0 7 7l1-1"/></svg>
         <span class="lbl-hide">订阅链接</span>
@@ -575,6 +579,43 @@ html[data-theme="dark"] .proto[data-p="OTTER"]{color:#c4b5fd}
   </div>
 </div>
 
+<div class="overlay" id="m-preferred">
+  <div class="modal">
+    <div class="mdl-head">
+      <h3>优选域名 / 优选IP</h3>
+      <button class="btn icon ghost" data-close type="button" title="关闭"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="mdl-body">
+      <div class="hint" style="margin-top:0">开启后，订阅里服务器地址属于下面「匹配地址」的节点，会统一改写成优选域名或 IP；只改地址（和端口），SNI / Host / path / uuid 等参数原样不动。适合 Argo / CDN 节点（默认匹配 saas.sin.fan）。</div>
+      <label class="lbl" for="pf-host">优选域名或 IP</label>
+      <input id="pf-host" type="text" list="pf-hosts" autocomplete="off" spellcheck="false" placeholder="例如 cf.090227.xyz 或 162.159.192.1">
+      <datalist id="pf-hosts">
+        <option value="saas.sin.fan"></option>
+        <option value="cf.090227.xyz"></option>
+        <option value="cf.0boy.pp.ua"></option>
+        <option value="cf.877774.xyz"></option>
+        <option value="cf.182682.xyz"></option>
+        <option value="cf.vvi.netlib.re"></option>
+        <option value="cdn.cnno.de"></option>
+        <option value="bestcf.top"></option>
+        <option value="cloudflare.182682.xyz"></option>
+        <option value="162.159.192.1"></option>
+        <option value="104.16.0.1"></option>
+        <option value="172.64.0.1"></option>
+      </datalist>
+      <label class="lbl" for="pf-port">端口（留空 = 保持节点原端口）</label>
+      <input id="pf-port" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" placeholder="留空=保持原端口，例如 443 / 2053 / 8443">
+      <label class="lbl" for="pf-match">匹配地址（逗号分隔，服务器地址等于这些值的节点才会被替换）</label>
+      <input id="pf-match" type="text" autocomplete="off" spellcheck="false" placeholder="saas.sin.fan">
+      <div class="hint" id="pf-status"></div>
+    </div>
+    <div class="mdl-foot">
+      <button class="btn danger" id="pf-clear" type="button">关闭优选</button>
+      <button class="btn primary" id="pf-save" type="button">保存并应用</button>
+    </div>
+  </div>
+</div>
+
 <div class="overlay" id="m-confirm">
   <div class="modal narrow">
     <div class="mdl-head"><h3 id="cf-title">确认操作</h3></div>
@@ -604,6 +645,7 @@ html[data-theme="dark"] .proto[data-p="OTTER"]{color:#c4b5fd}
   /* ---------------- state ---------------- */
   var state = {
     settings: {},
+    preferred: null,
     machines: [],
     current: "",
     nodes: [],
@@ -1137,6 +1179,7 @@ html[data-theme="dark"] .proto[data-p="OTTER"]{color:#c4b5fd}
       var d = res[1];
       if (s) {
         state.settings = s;
+        state.preferred = s.preferred || null;
         if (s.version) {
           var v = String(s.version);
           $("version").textContent = /^v/i.test(v) ? v : "v" + v;
@@ -1285,6 +1328,57 @@ html[data-theme="dark"] .proto[data-p="OTTER"]{color:#c4b5fd}
       l.appendChild(mkSpan("hint", "先选择一台机器，即可看到它的独立订阅链接。"));
     }
     openModal("m-subs");
+  }
+
+  /* ---------------- preferred domain / IP ---------------- */
+  function preferredSummary(p) {
+    if (!p || !p.enabled) return "当前：未开启（订阅节点使用原始服务器地址）。";
+    var port = p.port ? ":" + p.port : "（保持原端口）";
+    return "当前：已开启 → " + p.host + port + "，匹配地址：" + (p.match || []).join(", ");
+  }
+
+  function openPreferred() {
+    var p = state.preferred || {};
+    $("pf-host").value = p.host || "";
+    $("pf-port").value = p.port ? String(p.port) : "";
+    $("pf-match").value = (p.match && p.match.length ? p.match : ["saas.sin.fan"]).join(", ");
+    $("pf-status").textContent = preferredSummary(p);
+    openModal("m-preferred");
+  }
+
+  function savePreferred() {
+    var host = ($("pf-host").value || "").trim();
+    if (!host) { toast("请填写优选域名或 IP", "err"); return; }
+    var portRaw = ($("pf-port").value || "").trim();
+    if (portRaw && !/^\d{1,5}$/.test(portRaw)) { toast("端口必须是 1-65535 的数字", "err"); return; }
+    var match = ($("pf-match").value || "").split(/[,，\s]+/).map(function (s) { return s.trim(); }).filter(Boolean);
+    if (!match.length) match = ["saas.sin.fan"];
+    var btn = $("pf-save");
+    btn.disabled = true;
+    api("/preferred", {
+      method: "PUT",
+      body: JSON.stringify({ host: host, port: portRaw ? Number(portRaw) : 0, match: match })
+    }).then(function (d) {
+      btn.disabled = false;
+      state.preferred = d.preferred || null;
+      $("pf-status").textContent = preferredSummary(state.preferred);
+      toast("已保存，订阅立即生效（客户端刷新订阅即可）", "ok");
+      closeModal("m-preferred");
+    }).catch(function (e) {
+      btn.disabled = false;
+      fail(e, "保存失败");
+    });
+  }
+
+  function clearPreferred() {
+    api("/preferred", { method: "PUT", body: JSON.stringify({ enabled: false }) })
+      .then(function (d) {
+        state.preferred = d.preferred || null;
+        $("pf-status").textContent = preferredSummary(state.preferred);
+        toast("已关闭优选，订阅恢复原始地址", "ok");
+        closeModal("m-preferred");
+      })
+      .catch(function (e) { fail(e, "关闭失败"); });
   }
 
   /* ---------------- token modal ---------------- */
@@ -1440,6 +1534,9 @@ html[data-theme="dark"] .proto[data-p="OTTER"]{color:#c4b5fd}
   };
 
   $("btn-subs").onclick = openSubs;
+  $("btn-preferred").onclick = openPreferred;
+  $("pf-save").onclick = savePreferred;
+  $("pf-clear").onclick = clearPreferred;
 
   $("btn-new").onclick = function () {
     $("new-machine").value = "";
@@ -1878,6 +1975,7 @@ export default {
           "GET/PUT /api/v1/machines/order",
           "GET /api/v1/machines",
           "GET /api/v1/settings",
+          "GET/PUT /api/v1/preferred",
           "GET /ui",
           "GET /health",
         ],
@@ -1920,7 +2018,14 @@ export default {
       m = path.match(/^\/api\/v1\/settings$/);
       if (m) {
         if (request.method !== "GET") return methodNotAllowed("GET");
-        return json({ ok: true, version: VERSION, read_token: readTokens(env)[0] || "", legacy_token: legacyAllowed(env) });
+        return json({ ok: true, version: VERSION, read_token: readTokens(env)[0] || "", legacy_token: legacyAllowed(env), preferred: await getPreferredSetting(env) });
+      }
+
+      m = path.match(/^\/api\/v1\/preferred$/);
+      if (m) {
+        if (request.method === "GET") return json({ ok: true, preferred: await getPreferredSetting(env) });
+        if (request.method === "PUT") return putPreferredSetting(request, env);
+        return methodNotAllowed("GET, PUT");
       }
 
       m = path.match(/^\/api\/v1\/nodes\/([^/]+)$/);
@@ -2339,6 +2444,127 @@ async function clearReport(request, env, machine) {
   return json({ ok: true, saved: true, cleared: true, changed, machine, hash, manual: Boolean(manual), effective: manual ? "manual" : "report", updated_at: updatedAt });
 }
 
+/* ---------------- 优选域名 / 优选IP ---------------- */
+
+const PREFERRED_KEY = "settings:preferred";
+const PREFERRED_DEFAULT_MATCH = ["saas.sin.fan"];
+const HOST_RE = /^[a-z0-9](?:[a-z0-9._-]{0,253}[a-z0-9])?$/i;
+
+function normalizePreferredHost(value) {
+  const raw = String(value || "").trim();
+  if (!raw || /[^A-Za-z0-9.:_-]/.test(raw)) return "";
+  const host = addressHost(raw);
+  if (!host) return "";
+  if (host.includes(":")) return host.toLowerCase(); // IPv6
+  return HOST_RE.test(host) || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) ? host.toLowerCase() : "";
+}
+
+async function getPreferred(env) {
+  let raw;
+  try { raw = await env.SUBS.get(PREFERRED_KEY, { type: "json" }); } catch { raw = null; }
+  if (!raw || raw.enabled === false || !raw.host) return null;
+  const host = normalizePreferredHost(raw.host);
+  if (!host) return null;
+  const portNum = Number(raw.port) || 0;
+  if (portNum && (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535)) return null;
+  const list = Array.isArray(raw.match) ? raw.match : PREFERRED_DEFAULT_MATCH;
+  const match = [...new Set(list.map((x) => normalizePreferredHost(x)).filter(Boolean))];
+  if (!match.length) return null;
+  return { host, port: portNum, match };
+}
+
+// 只改地址和端口，其它参数（SNI/Host/path/uuid…）一个字节都不动。
+function rewriteLinkHost(link, host, port) {
+  const raw = String(link || "").trim();
+  if (!raw) return raw;
+  if (/^otter:\/\//i.test(raw)) return raw;
+  if (VMESS_LINK_RE.test(raw)) {
+    try {
+      const config = vmessConfig(raw);
+      if (!config || typeof config !== "object") return raw;
+      config.add = host;
+      if (port) config.port = String(port);
+      return "vmess://" + encodeBase64(JSON.stringify(config));
+    } catch { return raw; }
+  }
+  const snell = /^(\s*[^=]+?\s*=\s*snell\s*,\s*)([^,\s]+)(\s*,\s*)(\d{1,5})(.*)$/i.exec(raw);
+  if (snell) return snell[1] + host + snell[3] + String(port || snell[4]) + snell[5];
+  const m = /^([a-z][a-z0-9+.-]*:\/\/)(.*)$/i.exec(raw);
+  if (!m) return raw;
+  const rest = m[2];
+  const sep = rest.search(/[/?#]/);
+  const authority = sep >= 0 ? rest.slice(0, sep) : rest;
+  const tail = sep >= 0 ? rest.slice(sep) : "";
+  const at = authority.lastIndexOf("@");
+  const userinfo = at >= 0 ? authority.slice(0, at + 1) : "";
+  const hostport = at >= 0 ? authority.slice(at + 1) : authority;
+  if (!hostport) return raw;
+  let oldPort = "";
+  if (hostport.startsWith("[")) {
+    const end = hostport.indexOf("]");
+    if (end < 0) return raw;
+    oldPort = hostport.slice(end + 1).replace(/^:/, "");
+  } else {
+    const c = hostport.lastIndexOf(":");
+    if (c >= 0) oldPort = hostport.slice(c + 1);
+  }
+  const newHost = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
+  const newPort = port ? String(port) : oldPort;
+  return m[1] + userinfo + newHost + (newPort ? ":" + newPort : "") + tail;
+}
+
+function applyPreferred(nodes, pref) {
+  if (!pref || !nodes || !nodes.length) return nodes;
+  const match = new Set(pref.match.map((x) => String(x).toLowerCase()));
+  let changed = 0;
+  const out = nodes.map((node) => {
+    const parsed = cachedParseLink(node.link);
+    const server = String((parsed && parsed.server) || "").toLowerCase();
+    if (!server || !match.has(server)) return node;
+    const link = rewriteLinkHost(node.link, pref.host, pref.port);
+    if (!link || link === node.link) return node;
+    changed += 1;
+    return { ...node, link };
+  });
+  return changed ? out : nodes;
+}
+
+async function getPreferredSetting(env) {
+  let raw = null;
+  try { raw = await env.SUBS.get(PREFERRED_KEY, { type: "json" }); } catch { raw = null; }
+  return {
+    enabled: Boolean(raw && raw.enabled !== false && raw.host),
+    host: (raw && raw.host) || "",
+    port: (raw && Number(raw.port)) || 0,
+    match: raw && Array.isArray(raw.match) && raw.match.length ? raw.match : PREFERRED_DEFAULT_MATCH,
+  };
+}
+
+async function putPreferredSetting(request, env) {
+  const limited = await readLimitedText(request, 4096);
+  if (limited.tooLarge) return json({ ok: false, error: "body too large" }, 413);
+  let data;
+  try { data = JSON.parse(limited.text || "{}"); } catch { return json({ ok: false, error: "invalid json" }, 400); }
+  if (!data || typeof data !== "object") return json({ ok: false, error: "invalid json" }, 400);
+  if (data.enabled === false || data.host === "" || data.host == null) {
+    await env.SUBS.delete(PREFERRED_KEY);
+    return json({ ok: true, preferred: { enabled: false, host: "", port: 0, match: PREFERRED_DEFAULT_MATCH } });
+  }
+  const host = normalizePreferredHost(data.host);
+  if (!host) return json({ ok: false, error: "优选域名或 IP 格式无效" }, 400);
+  let port = 0;
+  if (data.port !== "" && data.port != null && Number(data.port) !== 0) {
+    port = Number(data.port);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return json({ ok: false, error: "端口必须是 1-65535" }, 400);
+  }
+  const rawMatch = Array.isArray(data.match) ? data.match : String(data.match || "").split(/[,，\s]+/);
+  const match = [...new Set(rawMatch.map((x) => normalizePreferredHost(x)).filter(Boolean))];
+  if (!match.length) return json({ ok: false, error: "匹配地址至少填一个（默认 saas.sin.fan）" }, 400);
+  const record = { enabled: true, host, port, match, updated_at: new Date().toISOString() };
+  await env.SUBS.put(PREFERRED_KEY, JSON.stringify(record));
+  return json({ ok: true, preferred: { enabled: true, host, port, match, updated_at: record.updated_at } });
+}
+
 async function getOne(env, machine, token, request) {
   if (!readTokens(env).length) return missingConfig("READ_TOKEN");
   if (!isReaderToken(token, env)) return unauthorized();
@@ -2372,7 +2598,8 @@ async function getOne(env, machine, token, request) {
     nodesManual ? nodesFromManualRecord(nodesManual) : nodesFromReportRecord(rep),
     machine,
   );
-  return subResponse(nodes, request, { "x-machine": machine, "x-updated-at": (firstManual && firstManual.updated_at) || (rep && rep.updated_at) || "" });
+  const pref = await getPreferred(env);
+  return subResponse(applyPreferred(nodes, pref), request, { "x-machine": machine, "x-updated-at": (firstManual && firstManual.updated_at) || (rep && rep.updated_at) || "" });
 }
 
 
@@ -2466,7 +2693,9 @@ async function getAll(env, token, request) {
     const br = rank.get(b.machine);
     return ar - br || (Number(a._sort) || 0) - (Number(b._sort) || 0) || String(a.machine).localeCompare(String(b.machine)) || String(a.name).localeCompare(String(b.name));
   });
-  return subResponse(renamed, request, { "x-machines": String(index.names.length), "x-nodes": String(renamed.length), "x-manual-machines": String(manual), "x-machine-order": order.join(",") });
+  const pref = await getPreferred(env);
+  const finalNodes = applyPreferred(renamed, pref);
+  return subResponse(finalNodes, request, { "x-machines": String(index.names.length), "x-nodes": String(finalNodes.length), "x-manual-machines": String(manual), "x-machine-order": order.join(",") });
 }
 
 /* ---------------- 管理 API ---------------- */
